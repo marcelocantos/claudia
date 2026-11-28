@@ -34,6 +34,27 @@ with `CLAUDIA_BIN="$PWD/bin/claudia" make launchd-install`; an unpinned
 install retains the Homebrew broker default. Live migration/rollback is
 coordinated by the owner; preparing this repo does not authorize a restart.
 
+## Daemon runs from a pinned, signed copy
+
+macOS keys privacy grants to a program's real path and signature, and
+Homebrew's real path contains the version, so each `brew upgrade` made
+the daemon a new program and raised every dialog again. `launchd/run-claudia.sh`
+therefore runs the Homebrew release through `daemon-pin path claudia
+bin/claudia com.marcelocantos.claudia`, which keeps a signed copy of the
+keg at `~/.local/libexec/pinned/claudia` and refreshes it only when the
+installed version or binary changes. Rules:
+
+- Never point a LaunchAgent, plist or script at
+  `/opt/homebrew/opt/claudia/bin/claudia` or the Cellar. Start the daemon
+  through `launchd/run-claudia.sh`; it falls back to Homebrew's copy where
+  `daemon-pin` is absent.
+- `CLAUDIA_BIN` remains the explicit bisect pin and takes precedence.
+- Restart with `launchctl kickstart -k gui/$(id -u)/com.marcelocantos.claudia`
+  (or `svc restart claudia`). The daemon owns live seats for other programs;
+  check `claudia broker status` first and do not restart while seats are owned.
+- Verify with `ps -o comm= -p <pid>` (must show the pinned path) and
+  `codesign -dvv` (identifier `com.marcelocantos.claudia`, team N29CRQ669R).
+
 ## Shared checkout: stage through the index only, never write the working tree
 
 This repo's checkout is shared: several seats routinely hold

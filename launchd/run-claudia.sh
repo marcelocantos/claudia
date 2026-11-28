@@ -2,7 +2,8 @@
 # Start `claudia broker serve` for launchd. Homebrew Cellar only
 # on the shared socket: a PATH lookup can resolve ~/go/bin and
 # serve an unreleased tree build to every consumer. CLAUDIA_BIN is the
-# explicit pin for a bisect; otherwise prefer brew --prefix/opt.
+# explicit pin for a bisect; otherwise prefer brew --prefix/opt, run from the
+# daemon-pin copy when that tool exists.
 set -e
 
 if [ -z "${HOME:-}" ]; then
@@ -36,6 +37,14 @@ fi
 if [ -z "$BIN" ]; then
   if command -v brew >/dev/null 2>&1; then
     BIN="$(brew --prefix)/opt/claudia/bin/claudia"
+    # macOS keys a privacy grant to a program's real path, and Homebrew's contains the
+    # version, so each upgrade asked again; an unanswered dialog blocks /Volumes/Storage.
+    # Where the owner's daemon-pin tool exists, run the same release from its fixed,
+    # signed copy (~/.local/libexec/pinned/claudia). Elsewhere the Homebrew binary runs
+    # as before. daemon-pin falls back to Homebrew's copy on any failure.
+    if command -v daemon-pin >/dev/null 2>&1; then
+      BIN="$(daemon-pin path claudia bin/claudia com.marcelocantos.claudia)"
+    fi
   fi
   if [ -z "$BIN" ] || [ ! -x "$BIN" ]; then
     echo "claudia: no Homebrew install at \$brew --prefix/opt/claudia." >&2

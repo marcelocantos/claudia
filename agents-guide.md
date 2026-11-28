@@ -971,7 +971,9 @@ For the dev-host LaunchAgent, run `make build` then
 `CLAUDIA_BIN="$PWD/bin/claudia" make launchd-install`.
 `launchd/install.sh` renders `launchd/com.marcelocantos.claudia.plist`
 into `~/Library/LaunchAgents`, retires the older service registration,
-and loads the agent. The explicit pin uses the current broker's compiled
+and loads the agent. Without `CLAUDIA_BIN`, the wrapper runs the Homebrew release from the
+`daemon-pin` copy at `~/.local/libexec/pinned/claudia` (stable path and
+signature across upgrades, so macOS keeps its privacy grants). The explicit pin uses the current broker's compiled
 helper support; without it the wrapper selects the Homebrew broker.
 `make build-sidecar` builds `bin/claudia-omp-server`, `bin/claudia-omp-auth`
 and their pinned native addon. The daemon spawns those binaries directly.
