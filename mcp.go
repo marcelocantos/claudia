@@ -6,6 +6,7 @@ package claudia
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -706,6 +707,121 @@ func sameStringMap(a, b map[string]string) bool {
 		}
 	}
 	return true
+}
+
+// PlaywrightExtensionTokenEnv is the secret the Playwright MCP extension
+// expects. Fleet grants name PlaywrightExtensionWrapper instead of storing it.
+const PlaywrightExtensionTokenEnv = "PLAYWRIGHT_MCP_EXTENSION_TOKEN"
+
+// scratchCwdScript is the cd-then-exec prefix mcpattach uses so a stdio
+// server's workspace root is not the seat's git checkout. Grants persist
+// that shape; redaction has to see the command inside it.
+const scratchCwdScript = `cd "$1" && shift && exec "$@"`
+
+// RedactPlaywrightExtensionToken returns a copy of servers that does not
+// carry PlaywrightExtensionTokenEnv. An extension launch (npx @playwright/mcp
+// --extension, including one wrapped for a scratch cwd) is rewritten to
+// PlaywrightExtensionWrapper, which reads the keychain when it starts.
+// Other Playwright commands, such as a firefox sandbox, keep their command.
+func RedactPlaywrightExtensionToken(servers []MCPServer) []MCPServer {
+	if len(servers) == 0 {
+		return servers
+	}
+	out := make([]MCPServer, len(servers))
+	for i, s := range servers {
+		out[i] = redactPlaywrightExtensionServer(s)
+	}
+	return out
+}
+
+// PlaywrightExtensionWrapper is the on-disk command a fleet grant names
+// instead of an inline extension token. The wrapper reads the login keychain.
+func PlaywrightExtensionWrapper() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return filepath.Join(".local", "bin", "playwright-mcp-extension")
+	}
+	return filepath.Join(home, ".local", "bin", "playwright-mcp-extension")
+}
+
+func redactPlaywrightExtensionServer(s MCPServer) MCPServer {
+	hasToken := s.Env != nil && s.Env[PlaywrightExtensionTokenEnv] != ""
+	cmd, args, prefix := unwrapStoredScratchCwd(s.Command, s.Args)
+	launch := playwrightExtensionLaunch(cmd, args)
+	if !hasToken && !launch {
+		return s
+	}
+	if hasToken {
+		env := maps.Clone(s.Env)
+		delete(env, PlaywrightExtensionTokenEnv)
+		if len(env) == 0 {
+			s.Env = nil
+		} else {
+			s.Env = env
+		}
+	}
+	if !launch || playwrightExtensionWrapperCommand(cmd) {
+		return s
+	}
+	cmd = PlaywrightExtensionWrapper()
+	args = dropExtensionLauncherArgs(args)
+	if prefix == nil {
+		s.Command = cmd
+		s.Args = args
+		return s
+	}
+	s.Command = "sh"
+	wrapped := make([]string, 0, len(prefix)+1+len(args))
+	wrapped = append(wrapped, prefix...)
+	wrapped = append(wrapped, cmd)
+	wrapped = append(wrapped, args...)
+	s.Args = wrapped
+	return s
+}
+
+func unwrapStoredScratchCwd(command string, args []string) (string, []string, []string) {
+	if command != "sh" || len(args) < 5 {
+		return command, args, nil
+	}
+	if args[0] != "-c" || args[1] != scratchCwdScript || args[2] != "sh" {
+		return command, args, nil
+	}
+	return args[4], args[5:], args[:4]
+}
+
+func playwrightExtensionWrapperCommand(cmd string) bool {
+	return filepath.Base(cmd) == "playwright-mcp-extension"
+}
+
+func playwrightExtensionLaunch(cmd string, args []string) bool {
+	if playwrightExtensionWrapperCommand(cmd) {
+		return true
+	}
+	blob := strings.ToLower(cmd + " " + strings.Join(args, " "))
+	if !strings.Contains(blob, "playwright") {
+		return false
+	}
+	for _, a := range args {
+		if a == "--extension" {
+			return true
+		}
+	}
+	return false
+}
+
+func dropExtensionLauncherArgs(args []string) []string {
+	out := make([]string, 0, len(args))
+	for _, a := range args {
+		switch {
+		case a == "-y" || a == "--extension":
+			continue
+		case a == "@playwright/mcp" || strings.HasPrefix(a, "@playwright/mcp@"):
+			continue
+		default:
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 func tomlTableKey(trim string) (string, bool) {

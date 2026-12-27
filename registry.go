@@ -250,7 +250,12 @@ func NewRegistry(path string) (*Registry, error) {
 func (r *Registry) save() error {
 	defs := make([]AgentDef, 0, len(r.agents))
 	for _, d := range r.agents {
-		defs = append(defs, cloneAgentDef(*d))
+		cloned := cloneAgentDef(*d)
+		// The file is the grant. Drop the extension token here as well as
+		// at the fleet builder, so a stale in-memory row cannot be written
+		// back with the secret.
+		cloned.MCPServers = RedactPlaywrightExtensionToken(cloned.MCPServers)
+		defs = append(defs, cloned)
 	}
 	data, err := json.MarshalIndent(defs, "", "  ")
 	if err != nil {
@@ -261,7 +266,7 @@ func (r *Registry) save() error {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0o644); err != nil {
+	if err := tmp.Chmod(0o600); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -276,7 +281,13 @@ func (r *Registry) save() error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), r.path)
+	if err := os.Rename(tmp.Name(), r.path); err != nil {
+		return err
+	}
+	// Rename keeps the temp file's mode on this OS. Chmod the path anyway
+	// so a file that already existed is 0600 after this save, not whatever
+	// mode it had when it was last written.
+	return os.Chmod(r.path, 0o600)
 }
 
 // processSeams is how this Registry starts and adopts processes: its
