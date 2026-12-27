@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sync"
 
@@ -222,7 +223,9 @@ type Registry struct {
 }
 
 // NewRegistry loads or creates an agent registry at the given path.
-// If the file does not exist, an empty registry is created.
+// If the file does not exist, an empty registry is created. Existing
+// files are made private and legacy Playwright grants migrated on open.
+// A failed migration returns an error instead of exposing the old grants.
 func NewRegistry(path string) (*Registry, error) {
 	r := &Registry{
 		path:         path,
@@ -234,13 +237,39 @@ func NewRegistry(path string) (*Registry, error) {
 	}
 
 	data, err := os.ReadFile(path)
-	if err == nil {
-		var defs []AgentDef
-		if err := json.Unmarshal(data, &defs); err != nil {
-			return nil, fmt.Errorf("parse %s: %w", path, err)
+	if errors.Is(err, os.ErrNotExist) {
+		return r, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var defs []AgentDef
+	if err := json.Unmarshal(data, &defs); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+
+	// Launch can consume a definition before the next Register or save.
+	// Migrate all legacy rows together before handing out the registry.
+	migrate := false
+	for i := range defs {
+		d := &defs[i]
+		clean := RedactPlaywrightExtensionToken(d.MCPServers)
+		if !reflect.DeepEqual(clean, d.MCPServers) {
+			d.MCPServers = clean
+			migrate = true
 		}
-		for i := range defs {
-			r.agents[defs[i].Name] = &defs[i]
+		r.agents[d.Name] = d
+	}
+	if migrate {
+		if err := r.save(); err != nil {
+			return nil, fmt.Errorf("migrate %s: %w", path, err)
+		}
+	} else if info, err := os.Stat(path); err != nil {
+		return nil, err
+	} else if info.Mode().Perm() != 0o600 {
+		// A mode-only repair need not reserialize any definitions.
+		if err := os.Chmod(path, 0o600); err != nil {
+			return nil, err
 		}
 	}
 
@@ -281,13 +310,7 @@ func (r *Registry) save() error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp.Name(), r.path); err != nil {
-		return err
-	}
-	// Rename keeps the temp file's mode on this OS. Chmod the path anyway
-	// so a file that already existed is 0600 after this save, not whatever
-	// mode it had when it was last written.
-	return os.Chmod(r.path, 0o600)
+	return os.Rename(tmp.Name(), r.path)
 }
 
 // processSeams is how this Registry starts and adopts processes: its
@@ -419,6 +442,7 @@ func (r *Registry) registerLocked(def AgentDef) error {
 	if def.SessionID == "" {
 		return fmt.Errorf("agent %q: session_id required", def.Name)
 	}
+	def.MCPServers = RedactPlaywrightExtensionToken(def.MCPServers)
 	old, existed := r.agents[def.Name]
 	if op := r.lifecycle[def.Name]; op != nil && (!existed || !sameLaunchDefinition(*old, def)) {
 		return fmt.Errorf("agent %q: %w", def.Name, ErrLifecycleInProgress)

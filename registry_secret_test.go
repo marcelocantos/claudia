@@ -50,6 +50,15 @@ func TestRegistrySaveIsPrivateAndDropsExtensionToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registered := r.Def("jv-probe")
+	if registered == nil || len(registered.MCPServers) != 2 {
+		t.Fatal("Register lost the seat or its servers")
+	}
+	for _, s := range registered.MCPServers {
+		if _, ok := s.Env[PlaywrightExtensionTokenEnv]; ok {
+			t.Fatal("Register retained a token in memory")
+		}
+	}
 	st, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
@@ -102,5 +111,95 @@ func TestRegistrySaveIsPrivateAndDropsExtensionToken(t *testing.T) {
 	}
 	if fx.Command != "npx" {
 		t.Fatalf("firefox command = %q, want npx", fx.Command)
+	}
+}
+
+// Opening a legacy grant must be enough: the broker may launch a seat
+// before anything calls Register, and might never save the file again.
+func TestNewRegistryMigratesExtensionGrantOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "grants.json")
+	const legacy = `[{"name":"old","session_id":"session","mcp_servers":[
+		{"name":"playwright","type":"stdio","command":"npx",
+		 "args":["@playwright/mcp@latest","--extension","--isolated"],
+		 "env":{"PLAYWRIGHT_MCP_EXTENSION_TOKEN":"synthetic-secret","OTHER":"keep"}}
+	]}]`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := NewRegistry(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := r.Def("old")
+	if def == nil || len(def.MCPServers) != 1 {
+		t.Fatal("lost the legacy seat")
+	}
+	s := def.MCPServers[0]
+	if _, ok := s.Env[PlaywrightExtensionTokenEnv]; ok || s.Command != PlaywrightExtensionWrapper() || s.Env["OTHER"] != "keep" {
+		t.Error("in-memory server was not migrated")
+	}
+	arg, cleanup, err := prepareClaudeMCPConfig(registryConfig(def, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cleanup != nil {
+		defer cleanup()
+	}
+	if strings.Contains(arg, "synthetic-secret") || !strings.Contains(arg, "playwright-mcp-extension") {
+		t.Error("Claude MCP config did not use the token-free launcher")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("grants mode = %o, want 0600", info.Mode().Perm())
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(body)
+	if strings.Contains(text, "synthetic-secret") || strings.Contains(text, PlaywrightExtensionTokenEnv) ||
+		!strings.Contains(text, "playwright-mcp-extension") || !strings.Contains(text, "--isolated") {
+		t.Error("stored server was not migrated")
+	}
+	if _, err := NewRegistry(path); err != nil {
+		t.Fatal(err)
+	}
+	again, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(info, again) {
+		t.Error("reopening a clean grant replaced the file")
+	}
+}
+
+func TestNewRegistryRepairsModeWithoutRewritingCleanGrants(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "grants.json")
+	const clean = "[ ]\n"
+	if err := os.WriteFile(path, []byte(clean), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewRegistry(path); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 || string(body) != clean {
+		t.Error("mode-only repair must make grants private without rewriting them")
 	}
 }

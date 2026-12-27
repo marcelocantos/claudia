@@ -745,7 +745,7 @@ func PlaywrightExtensionWrapper() string {
 }
 
 func redactPlaywrightExtensionServer(s MCPServer) MCPServer {
-	hasToken := s.Env != nil && s.Env[PlaywrightExtensionTokenEnv] != ""
+	_, hasToken := s.Env[PlaywrightExtensionTokenEnv]
 	cmd, args, prefix := unwrapStoredScratchCwd(s.Command, s.Args)
 	launch := playwrightExtensionLaunch(cmd, args)
 	if !hasToken && !launch {
