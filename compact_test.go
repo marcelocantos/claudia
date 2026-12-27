@@ -6,6 +6,7 @@ package claudia
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -17,12 +18,12 @@ import (
 )
 
 func TestRegistryCompactRefusesNonPositiveBound(t *testing.T) {
-	r, err := NewRegistry(t.TempDir())
+	r, err := NewRegistry(filepath.Join(t.TempDir(), "grants.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Compact(context.Background(), "missing", 0); err == nil {
-		t.Fatal("want error for bound 0")
+	if _, err := r.Compact(context.Background(), "missing", 0); err == nil || !strings.Contains(err.Error(), "boundTokens must be positive") {
+		t.Fatalf("Compact with bound 0 = %v, want a bound error", err)
 	}
 }
 
