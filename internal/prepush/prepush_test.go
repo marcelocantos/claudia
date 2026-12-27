@@ -128,7 +128,7 @@ func TestNormalRefStillRunsBuildAndVet(t *testing.T) {
 	git(t, r.dir, "checkout", "-q", r.good)
 	r.attest(r.good)
 	ok, out := r.push(line("refs/heads/master", r.good, "refs/heads/master"))
-	if !ok || !strings.Contains(out, "✓ build + vet") {
+	if !ok || !strings.Contains(out, "build + vet") || strings.Contains(out, "skipped") {
 		t.Fatalf("normal push: ok=%v, want build + vet to run:\n%s", ok, out)
 	}
 }

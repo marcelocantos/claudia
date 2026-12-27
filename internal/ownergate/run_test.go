@@ -6,6 +6,7 @@ package ownergate
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -221,7 +222,8 @@ func TestProductionGateRejectsFailingSidecar(t *testing.T) {
 	fixtureGit(t, dir, "commit", "-qm", "plant sidecar failure")
 	var output bytes.Buffer
 	err = Run(dir, &output)
-	if err == nil || !strings.Contains(output.String(), "(fail) "+marker) {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() <= 0 || !strings.Contains(output.String(), marker) {
 		t.Fatalf("planted test was not the failing check: %v\n%s", err, &output)
 	}
 	noAttestation(t, dir)

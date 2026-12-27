@@ -60,15 +60,6 @@ import tempfile
 
 EVIDENCE = "mutation-evidence.json"
 
-# `go test -v` result lines, indented one level per subtest depth:
-#     --- PASS: TestFoo (0.00s)
-#         --- FAIL: TestFoo/bar.txt (0.00s)
-RESULT = "^[ \t]*--- (PASS|FAIL|SKIP): {name}(?: |$)"
-
-# `go test` reports a package that would not compile as "[build failed]" on the
-# FAIL line and prints the compiler diagnostics above it.
-BUILD_FAILED = re.compile(r"^(FAIL\t\S+ \[build failed\]|# )", re.M)
-
 
 class Red(Exception):
     """A verdict this script exists to report. Message goes to stdout."""
@@ -114,17 +105,27 @@ def run_one(work, package, test, log, label, flags=()):
     # decoding strictly turns a mutant this check is meant to REPORT into a
     # traceback out of subprocess.
     r = subprocess.run(
-        ["go", "test", package, "-count=1", "-v", *flags, "-run", go_run(test)],
+        ["go", "test", package, "-count=1", "-json", *flags, "-run", go_run(test)],
         cwd=work, capture_output=True,
     )
     out = (r.stdout + r.stderr).decode("utf-8", "replace")
     log.write(f"===== [{label}] {package} {test} (exit={r.returncode})\n{out}\n")
     log.flush()
-    m = re.search(RESULT.format(name=re.escape(test)), out, re.M)
-    if m:
-        return {"PASS": "green", "FAIL": "red", "SKIP": "skipped"}[m.group(1)]
-    if BUILD_FAILED.search(out):
-        return "the package did not compile"
+    # A package failure alone cannot convict a mutant. Require the named
+    # test's terminal event, independent of how Go formats verbose output.
+    for line in r.stdout.splitlines():
+        event = json.loads(line)
+        action = event.get("Action")
+        if action == "build-fail" or event.get("FailedBuild"):
+            return "the package did not compile"
+        if event.get("Test") != test:
+            continue
+        if action == "skip":
+            return "skipped"
+        if action == "pass" and r.returncode == 0:
+            return "green"
+        if action == "fail" and r.returncode > 0:
+            return "red"
     if r.returncode == 0:
         return "no test of that name ran"
     return f"did not report a result (exit={r.returncode})"
@@ -181,16 +182,16 @@ def baseline(work, entry, log, files):
     """Every named test must be GREEN unmutated, whatever side it is declared
     on. A red, skipped or absent test is not evidence of anything."""
     # go_flags may add to the run (-race), never redefine it. The harness owns
-    # these three: -run selects the one test, -v prints the result line this
-    # script reads, and -count stays 1 because only the FIRST result line is
+    # selection (-run), output (-json and -v), and repetition. Keep -count
+    # at 1 because only the first terminal event for the named test is
     # read — under -count=N a mutant that bites on the second iteration would
     # be reported as surviving. Go's flag parsing keeps the last duplicate, so
     # an entry naming one of them would silently override the harness.
     owned = [f for f in entry.get("go_flags", ())
-             if f.split("=")[0].lstrip("-") in ("run", "v", "count")]
+             if f.split("=")[0].lstrip("-") in ("run", "json", "v", "count")]
     if owned:
         raise Red(f"go_flags may not set {', '.join(owned)} — the harness owns "
-                  "-run, -v and -count; see baseline()")
+                  "-run, -json, -v and -count; see baseline()")
     bad = []
     for t in entry["tests"]:
         got = run_one(work, entry["package"], t["name"], log, "baseline",

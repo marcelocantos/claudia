@@ -250,8 +250,8 @@ func TestT103AbandonedTurnIsNamedInsideThePackageTimeout(t *testing.T) {
 		t.Fatalf("child run failed (%v):\n%s", err, got)
 	}
 	for _, want := range []string{
-		"--- PASS: TestT103ChildParkedWaitIsNamedNotPanicked",
-		"--- PASS: TestT103ChildStillReportsAfterTheParkedWait",
+		"completed TestT103ChildParkedWaitIsNamedNotPanicked",
+		"completed TestT103ChildStillReportsAfterTheParkedWait",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("child output has no %q:\n%s", want, got)
@@ -296,15 +296,17 @@ func TestT103ChildParkedWaitIsNamedNotPanicked(t *testing.T) {
 		}
 	}
 	t.Logf("the wait's own diagnosis: %v", r.err)
+	t.Log("completed", t.Name())
 }
 
 // "…and the rest of its package still reports." This test has nothing to do
-// but exist after the parked one: its PASS line in the child's output is the
+// but exist after the parked one: its completion log in the child's output is the
 // half of the acceptance that the panic used to destroy.
 func TestT103ChildStillReportsAfterTheParkedWait(t *testing.T) {
 	if os.Getenv(t103ChildEnv) == "" {
 		t.Skip("child of TestT103AbandonedTurnIsNamedInsideThePackageTimeout")
 	}
+	t.Log("completed", t.Name())
 }
 
 // A conviction under a CUT bound is not the same claim as a conviction

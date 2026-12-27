@@ -45,7 +45,7 @@
     "            for any entry whose evidence has decayed once already.",
     "  go_flags  optional extra `go test` flags, e.g. [\"-race\"] for a mutation",
     "            only the race detector can see. They add to the run, never",
-    "            redefine it: -run, -v and -count belong to the harness and an",
+    "            redefine it: -run, -json, -v and -count belong to the harness and an",
     "            entry naming one is RED (see baseline() in the script).",
     "  note      optional prose: provenance, or what decayed here before."
   ],
